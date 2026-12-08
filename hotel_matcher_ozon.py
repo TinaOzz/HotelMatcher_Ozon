@@ -1663,9 +1663,21 @@ class BrowserOzonSearcher:
                         break
                     self.page.wait_for_timeout(400)
 
-                self.page.wait_for_timeout(400)
+                # Ждем до 3.5с пока прогрузятся cityOrRegionId, hotelId и фото (или 404) — быстрые страницы выходят сразу
                 final_title = self.page.title()
                 html = self.page.content()
+                for _ in range(7):
+                    low_chk = html[:12000].lower()
+                    if 'ошибка 404' in final_title.lower() or 'такой страницы не существует' in low_chk:
+                        break
+                    has_city = bool(re.search(r'cityOrRegionId[^0-9]{1,8}\d+', html))
+                    has_hotel = bool(re.search(r'hotelId[^0-9]{1,8}\d+', html))
+                    has_media = ('hotels-media' in html)
+                    if has_city and has_hotel and has_media:
+                        break
+                    self.page.wait_for_timeout(500)
+                    final_title = self.page.title()
+                    html = self.page.content()
 
                 # Если Ozon показал капчу / Antibot Challenge Page — показываем окно браузера пользователю!
                 is_challenge = (
@@ -1767,18 +1779,18 @@ class BrowserOzonSearcher:
                 if 'hotels-media' in src and _is_safe_public_url(src) and src not in images:
                     images.append(src)
 
-            # Извлекаем обязательные параметры cityOrRegionId и hotelId
-            parsed_u = urllib.parse.urlparse(ozon_url)
+            # Извлекаем обязательные параметры cityOrRegionId и hotelId (включая редирект/history.replaceState)
+            parsed_u = urllib.parse.urlparse(self.page.url or ozon_url)
             qs_u = urllib.parse.parse_qs(parsed_u.query)
             city_id = qs_u.get('cityOrRegionId', [None])[0]
             hotel_id = qs_u.get('hotelId', [None])[0]
 
             if not city_id:
-                m_city = re.search(r'cityOrRegionId[^0-9]{1,5}(\d+)', html)
+                m_city = re.search(r'cityOrRegionId[^0-9]{1,8}(\d+)', html)
                 if m_city:
                     city_id = m_city.group(1)
             if not hotel_id:
-                m_hotel = re.search(r'hotelId[^0-9]{1,5}(\d+)', html)
+                m_hotel = re.search(r'hotelId[^0-9]{1,8}(\d+)', html)
                 if m_hotel:
                     hotel_id = m_hotel.group(1)
 
@@ -1795,7 +1807,7 @@ class BrowserOzonSearcher:
                 'hotelId': hotel_id,
                 'source': 'direct_dom'
             }
-            if city_id or hotel_id or details['name']:
+            if city_id and hotel_id:
                 self.cache.set_ozon_page(canonical_key, details)
             return details
         except OzonBlockedError:
@@ -1911,6 +1923,9 @@ class MatchEngineOzon:
                 'source': 'search_snippet'
             }, "Страница Ozon не загрузилась"
         else:
+            if not ozon_details.get('cityOrRegionId') or not ozon_details.get('hotelId'):
+                if not ozon_details.get('images'):
+                    return False, 0.0, ozon_details, "Страница Ozon не догрузилась (нет ID и фото)"
             if not ozon_details.get('name'):
                 ozon_details['name'] = ozon_name
             if not ozon_details.get('address'):
