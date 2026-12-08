@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.log
+*.xlsx
+*.db
+.venv/
+venv/
