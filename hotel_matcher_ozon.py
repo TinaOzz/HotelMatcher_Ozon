@@ -1663,33 +1663,21 @@ class BrowserOzonSearcher:
                         break
                     self.page.wait_for_timeout(400)
 
-                # Ждем до 6с пока прогрузятся cityOrRegionId, hotelId и фото (или 404) — быстрые страницы выходят сразу
+                # Ждем до 3.5с пока прогрузятся cityOrRegionId, hotelId и фото (или 404) — быстрые страницы выходят сразу
                 final_title = self.page.title()
                 html = self.page.content()
-                for attempt_reload in (False, True):
-                    if attempt_reload:
-                        try:
-                            logger.debug(f"Повторная перезагрузка страницы Ozon для получения cityOrRegionId/hotelId: {ozon_url}")
-                            self.page.reload(timeout=goto_timeout, wait_until='domcontentloaded')
-                        except Exception:
-                            break
-                    steps = 8 if attempt_reload else 12
-                    for _ in range(steps):
-                        low_chk = html[:12000].lower()
-                        if 'ошибка 404' in final_title.lower() or 'такой страницы не существует' in low_chk:
-                            break
-                        has_city = bool(re.search(r'(?:cityOrRegionId|cityId)[^0-9]{1,10}\d+', html))
-                        has_hotel = bool(re.search(r'hotelId[^0-9]{1,10}\d+', html))
-                        has_media = ('hotels-media' in html)
-                        if has_city and has_hotel and has_media:
-                            break
-                        self.page.wait_for_timeout(500)
-                        final_title = self.page.title()
-                        html = self.page.content()
-                    if 'ошибка 404' in final_title.lower() or 'такой страницы не существует' in html[:12000].lower():
+                for _ in range(7):
+                    low_chk = html[:12000].lower()
+                    if 'ошибка 404' in final_title.lower() or 'такой страницы не существует' in low_chk:
                         break
-                    if re.search(r'(?:cityOrRegionId|cityId)[^0-9]{1,10}\d+', html) and re.search(r'hotelId[^0-9]{1,10}\d+', html):
+                    has_city = bool(re.search(r'cityOrRegionId[^0-9]{1,8}\d+', html))
+                    has_hotel = bool(re.search(r'hotelId[^0-9]{1,8}\d+', html))
+                    has_media = ('hotels-media' in html)
+                    if has_city and has_hotel and has_media:
                         break
+                    self.page.wait_for_timeout(500)
+                    final_title = self.page.title()
+                    html = self.page.content()
 
                 # Если Ozon показал капчу / Antibot Challenge Page — показываем окно браузера пользователю!
                 is_challenge = (
@@ -1798,11 +1786,11 @@ class BrowserOzonSearcher:
             hotel_id = qs_u.get('hotelId', [None])[0]
 
             if not city_id:
-                m_city = re.search(r'(?:cityOrRegionId|cityId)[^0-9]{1,10}(\d+)', html)
+                m_city = re.search(r'cityOrRegionId[^0-9]{1,8}(\d+)', html)
                 if m_city:
                     city_id = m_city.group(1)
             if not hotel_id:
-                m_hotel = re.search(r'hotelId[^0-9]{1,10}(\d+)', html)
+                m_hotel = re.search(r'hotelId[^0-9]{1,8}(\d+)', html)
                 if m_hotel:
                     hotel_id = m_hotel.group(1)
 
@@ -1936,8 +1924,8 @@ class MatchEngineOzon:
             }, "Страница Ozon не загрузилась"
         else:
             if not ozon_details.get('cityOrRegionId') or not ozon_details.get('hotelId'):
-                if not ozon_details.get('images') and not ozon_details.get('name'):
-                    return False, 0.0, ozon_details, "Страница Ozon не догрузилась (нет данных)"
+                if not ozon_details.get('images'):
+                    return False, 0.0, ozon_details, "Страница Ozon не догрузилась (нет ID и фото)"
             if not ozon_details.get('name'):
                 ozon_details['name'] = ozon_name
             if not ozon_details.get('address'):
