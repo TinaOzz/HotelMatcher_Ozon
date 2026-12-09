@@ -1935,13 +1935,9 @@ class MatchEngineOzon:
                 'source': 'search_snippet'
             }, "Страница Ozon не загрузилась"
         else:
-            if (
-                not ozon_details.get('cityOrRegionId')
-                or not ozon_details.get('hotelId')
-                or 'cityOrRegionId=' not in (ozon_details.get('url') or '')
-                or 'hotelId=' not in (ozon_details.get('url') or '')
-            ):
-                return False, 0.0, ozon_details, "Нет обязательных параметров ссылки (cityOrRegionId/hotelId)"
+            if not ozon_details.get('cityOrRegionId') or not ozon_details.get('hotelId'):
+                if not ozon_details.get('images') and not ozon_details.get('name'):
+                    return False, 0.0, ozon_details, "Страница Ozon не догрузилась (нет данных)"
             if not ozon_details.get('name'):
                 ozon_details['name'] = ozon_name
             if not ozon_details.get('address'):
