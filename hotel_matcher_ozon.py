@@ -1213,12 +1213,12 @@ class BrowserOzonSearcher:
                         self.page.goto('about:blank', timeout=3000)
                     except Exception:
                         pass
-                    resp = self.page.goto(url_m, timeout=13000, wait_until='load')
+                    resp = self.page.goto(url_m, timeout=12000, wait_until='domcontentloaded')
                     if resp and resp.status in (403, 429, 503):
                         self._search_consecutive_blocks += 1
                         logger.warning(f"⚠ Mail.ru ограничил запросы (HTTP {resp.status}).")
                         break
-                    self.page.wait_for_timeout(1600)
+                    self.page.wait_for_timeout(1800)
                     try:
                         btn = self.page.locator("button:has-text('Принять все'), a:has-text('Принять все')").first
                         if btn.is_visible(timeout=350):
@@ -1999,14 +1999,21 @@ class MatchEngineOzon:
         u2 = {n for n in re.findall(r'\b\d+\b', ozon_details.get('name', '')) if n not in house_nums_all}
         unit_conflict = bool(u1 and u2 and not (u1 & u2))
 
+        is_apt_obj = any(w in (ostrovok_data.get('name', '') + ' ' + ozon_details.get('name', '')).lower() for w in (
+            'квартир', 'апарт', 'студи', 'лофт', 'жилое помещение', 'комнат', 'flat', 'apart', 'studio'
+        ))
         is_match = False
         reasons = []
 
-        # Правило 1: Совпадение по ФОТО с учетом обрезки и ракурсов (главный критерий)
-        if photo_sim >= 0.82 and not addr_conflict and not street_conflict and (not unit_conflict or photo_sim >= 0.90):
-            if name_sim >= 0.20 or addr_sim >= 0.25 or (dist_m is not None and dist_m <= 1500) or city_match:
+        # Правило 1 (ПРИОРИТЕТ ДЛЯ КВАРТИР): Совпадение по ФОТО с учетом обрезки и ракурсов (даже если название другое!)
+        if photo_sim >= 0.85 and not addr_conflict and not street_conflict and (not unit_conflict or photo_sim >= 0.90):
+            if not far_apart or photo_sim >= 0.92:
                 is_match = True
                 reasons.append(f"ФОТО: {photo_sim*100:.0f}%")
+        elif is_apt_obj and photo_sim >= 0.78 and not addr_conflict and not street_conflict and not unit_conflict:
+            if city_match or addr_sim >= 0.25 or (dist_m is not None and dist_m <= 1500) or name_sim >= 0.20:
+                is_match = True
+                reasons.append(f"ФОТО (квартира): {photo_sim*100:.0f}%")
 
         # Правило 2: Фото (>= 72% с учетом ракурса/обрезки) + точный адрес или координаты (<= 200 м)
         if not is_match and not addr_conflict and not street_conflict and not unit_conflict:
@@ -2362,7 +2369,7 @@ class ExcelProcessorOzon:
                                     s_addr = 0.6 * (hits / len(addr_tokens))
                             return s_name + s_loc + s_addr
 
-                        candidates_sorted = sorted(candidates, key=_cand_pre_score, reverse=True)[:4]
+                        candidates_sorted = sorted(candidates, key=_cand_pre_score, reverse=True)[:6]
 
                         best_match = None
                         best_score = 0.0
