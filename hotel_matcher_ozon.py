@@ -1695,11 +1695,17 @@ class BrowserOzonSearcher:
                         break
 
                 # Если Ozon показал капчу / Antibot Challenge Page — показываем окно браузера пользователю!
+                low_ft = (final_title or '').lower()
+                low_h5 = (html or '')[:6000].lower()
                 is_challenge = (
-                    "Antibot" in final_title
-                    or "Challenge" in final_title
-                    or "Доступ ограничен" in final_title
-                    or "abt-challenge" in html[:5000]
+                    "antibot" in low_ft
+                    or "challenge" in low_ft
+                    or "доступ ограничен" in low_ft
+                    or "робот" in low_ft
+                    or "подтвердите" in low_ft
+                    or "abt-challenge" in low_h5
+                    or "fab_chlg" in low_h5
+                    or "captcha" in low_h5
                 )
                 if is_challenge:
                     self._show_window()
@@ -1808,6 +1814,13 @@ class BrowserOzonSearcher:
                 m_hotel = re.search(r'hotelId[^0-9]{1,10}(\d+)', html)
                 if m_hotel:
                     hotel_id = m_hotel.group(1)
+
+            if not city_id and not hotel_id and not images and not name:
+                self._ozon_consecutive_blocks += 1
+                logger.warning(f"⚠ Ozon вернул пустую страницу без данных (title='{final_title[:60]}'). Сбой #{self._ozon_consecutive_blocks}")
+                if self._ozon_consecutive_blocks >= 3:
+                    raise OzonBlockedError(f"Ozon отдаёт пустые страницы/блок 3 раза подряд (title='{final_title[:50]}'). Пройдите проверку или сделайте паузу.")
+                return None
 
             full_ozon_url = self._build_full_ozon_url(ozon_url, city_id=city_id, hotel_id=hotel_id)
 
@@ -2369,7 +2382,7 @@ class ExcelProcessorOzon:
                                     s_addr = 0.6 * (hits / len(addr_tokens))
                             return s_name + s_loc + s_addr
 
-                        candidates_sorted = sorted(candidates, key=_cand_pre_score, reverse=True)[:6]
+                        candidates_sorted = sorted(candidates, key=_cand_pre_score, reverse=True)[:4]
 
                         best_match = None
                         best_score = 0.0
