@@ -1206,7 +1206,7 @@ class BrowserOzonSearcher:
         for mq in m_queries[:max_queries]:
             try:
                 with BrowserOzonSearcher._search_lock:
-                    self._pace('mailru', 1.6, 3.0, streak=self._search_consecutive_blocks)
+                    self._pace('mailru', 1.0, 2.0, streak=min(1, self._search_consecutive_blocks))
                     url_m = f"https://go.mail.ru/search?q={urllib.parse.quote(mq)}"
                     # Сбрасываем на about:blank чтобы не прочитать старый iframe от предыдущего запроса
                     try:
@@ -1259,7 +1259,7 @@ class BrowserOzonSearcher:
                             'snippet': item['text'],
                             'source': 'browser_mailru'
                         })
-                if len(candidates) >= 4:
+                if (len(candidates) >= 3) or (len(candidates) >= 2 and mq != m_queries[0]):
                     break
             except Exception as e:
                 logger.debug(f"Mail.ru search error for query '{mq}': {e}")
@@ -1432,9 +1432,9 @@ class BrowserOzonSearcher:
         mail_cands = self.search_mailru(hotel_name, city=city or "", address=address or "", seen=seen, max_queries=3)
         candidates.extend(mail_cands)
 
-        # 2. Добор через DuckDuckGo (если Mail.ru нашел меньше 3 кандидатов)
-        if len(candidates) < 3:
-            _search_ddg(queries[:3], min_queries=2 if addr_short else 1)
+        # 2. Добор через DuckDuckGo только если Mail.ru ничего не нашел (чтобы не тратить лишние 15-20с на строку)
+        if len(candidates) == 0:
+            _search_ddg(queries[:2], min_queries=1)
 
         if len(candidates) == 0 and unique_alt and not ddg_blocked:
             _search_ddg(unique_alt[:2])
@@ -1587,7 +1587,7 @@ class BrowserOzonSearcher:
                     continue
                 it['_rank'] = s_name + s_addr + s_city
                 by_id[it['id']] = it
-            picked = sorted(by_id.values(), key=lambda x: x['_rank'], reverse=True)[:4]
+            picked = sorted(by_id.values(), key=lambda x: x['_rank'], reverse=True)[:2]
 
             for it in picked:
                 try:
@@ -1641,8 +1641,8 @@ class BrowserOzonSearcher:
 
         try:
             with BrowserOzonSearcher._search_lock:
-                # Щадящая пауза с экспоненциальным backoff при сбоях
-                self._pace('ozon', 3.5, 6.0, streak=self._ozon_consecutive_blocks)
+                # Щадящая пауза без чрезмерного разгона задержек
+                self._pace('ozon', 1.5, 2.8, streak=min(1, self._ozon_consecutive_blocks))
 
                 goto_timeout = 16000
                 try:
@@ -1663,17 +1663,20 @@ class BrowserOzonSearcher:
                         break
                     self.page.wait_for_timeout(400)
 
-                # Ждем до 6с пока прогрузятся cityOrRegionId, hotelId и фото (или 404) — быстрые страницы выходят сразу
+                # Ждем до 4с пока прогрузятся cityOrRegionId, hotelId и фото (или 404) — быстрые страницы выходят сразу
                 final_title = self.page.title()
                 html = self.page.content()
                 for attempt_reload in (False, True):
                     if attempt_reload:
+                        # Перезагружаем только если страница совсем пустая (нет ни ID, ни фото)
+                        if ('hotels-media' in html) or re.search(r'(?:cityOrRegionId|cityId)[^0-9]{1,10}\d+', html):
+                            break
                         try:
                             logger.debug(f"Повторная перезагрузка страницы Ozon для догрузки ID/фото: {ozon_url}")
                             self.page.reload(timeout=goto_timeout, wait_until='domcontentloaded')
                         except Exception:
                             break
-                    steps = 8 if attempt_reload else 12
+                    steps = 6 if attempt_reload else 8
                     for _ in range(steps):
                         low_chk = html[:12000].lower()
                         if 'ошибка 404' in final_title.lower() or 'такой страницы не существует' in low_chk:
@@ -2359,7 +2362,7 @@ class ExcelProcessorOzon:
                                     s_addr = 0.6 * (hits / len(addr_tokens))
                             return s_name + s_loc + s_addr
 
-                        candidates_sorted = sorted(candidates, key=_cand_pre_score, reverse=True)[:6]
+                        candidates_sorted = sorted(candidates, key=_cand_pre_score, reverse=True)[:4]
 
                         best_match = None
                         best_score = 0.0
