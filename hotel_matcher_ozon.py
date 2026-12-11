@@ -1206,7 +1206,7 @@ class BrowserOzonSearcher:
         for mq in m_queries[:max_queries]:
             try:
                 with BrowserOzonSearcher._search_lock:
-                    self._pace('mailru', 1.0, 2.0, streak=min(1, self._search_consecutive_blocks))
+                    self._pace('mailru', 0.8, 1.5, streak=min(1, self._search_consecutive_blocks))
                     url_m = f"https://go.mail.ru/search?q={urllib.parse.quote(mq)}"
                     # Сбрасываем на about:blank чтобы не прочитать старый iframe от предыдущего запроса
                     try:
@@ -1218,7 +1218,7 @@ class BrowserOzonSearcher:
                         self._search_consecutive_blocks += 1
                         logger.warning(f"⚠ Mail.ru ограничил запросы (HTTP {resp.status}).")
                         break
-                    self.page.wait_for_timeout(1800)
+                    self.page.wait_for_timeout(1300)
                     try:
                         btn = self.page.locator("button:has-text('Принять все'), a:has-text('Принять все')").first
                         if btn.is_visible(timeout=350):
@@ -1641,15 +1641,25 @@ class BrowserOzonSearcher:
 
         try:
             with BrowserOzonSearcher._search_lock:
-                # Щадящая пауза без чрезмерного разгона задержек
-                self._pace('ozon', 1.5, 2.8, streak=min(1, self._ozon_consecutive_blocks))
+                # Щадящая пауза без разгона задержек
+                self._pace('ozon', 0.9, 1.7, streak=min(1, self._ozon_consecutive_blocks))
 
-                goto_timeout = 16000
+                # Сбрасываем возможный отложенный редирект Mail.ru перед переходом на Ozon
+                if 'mail.ru' in (self.page.url or ''):
+                    try:
+                        self.page.goto('about:blank', timeout=2500)
+                    except Exception:
+                        pass
+
+                goto_timeout = 14000
                 try:
                     self.page.goto(ozon_url, timeout=goto_timeout, wait_until='domcontentloaded')
+                    if 'ozon.ru' not in (self.page.url or ''):
+                        self.page.wait_for_timeout(500)
+                        self.page.goto(ozon_url, timeout=goto_timeout, wait_until='domcontentloaded')
                 except Exception:
                     try:
-                        self.page.wait_for_timeout(1200)
+                        self.page.wait_for_timeout(800)
                         self.page.goto(ozon_url, timeout=goto_timeout, wait_until='domcontentloaded')
                     except Exception:
                         self._ozon_consecutive_blocks += 1
@@ -1751,8 +1761,8 @@ class BrowserOzonSearcher:
                         raise OzonBlockedError("Потеряно соединение с www.ozon.ru (3 сбоя подряд).")
                     return None
 
-            self._ozon_consecutive_blocks = 0
             if 'Ошибка 404' in final_title or 'такой страницы не существует' in final_title or 'такой страницы не существует' in html[:5000]:
+                self._ozon_consecutive_blocks = 0
                 return {'is_404': True}
 
             soup = BeautifulSoup(html, 'html.parser')
@@ -1822,6 +1832,7 @@ class BrowserOzonSearcher:
                     raise OzonBlockedError(f"Ozon отдаёт пустые страницы/блок 3 раза подряд (title='{final_title[:50]}'). Пройдите проверку или сделайте паузу.")
                 return None
 
+            self._ozon_consecutive_blocks = 0
             full_ozon_url = self._build_full_ozon_url(ozon_url, city_id=city_id, hotel_id=hotel_id)
 
             details = {
