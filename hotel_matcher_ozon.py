@@ -1227,10 +1227,44 @@ class BrowserOzonSearcher:
                     except Exception:
                         pass
                     low_h = (self.page.content() or '')[:5000].lower()
-                    if 'captcha' in low_h or 'проверка' in (self.page.title() or '').lower():
+                    frame_captcha = False
+                    for fr in self.page.frames:
+                        try:
+                            fu = (fr.url or '').lower()
+                            ft = (fr.title() or '').lower()
+                            if 'showcaptcha' in fu or 'captcha' in fu or 'проверка' in ft or 'робот' in ft:
+                                frame_captcha = True
+                                break
+                            fb = (fr.evaluate("() => (document.body ? document.body.innerText : '').slice(0, 1200)") or '').lower()
+                            if 'подтвердите, что запросы отправляли вы' in fb or 'вы не робот' in fb or 'smartcaptcha' in fb:
+                                frame_captcha = True
+                                break
+                        except Exception:
+                            pass
+                    if frame_captcha or 'captcha' in low_h or 'проверка' in (self.page.title() or '').lower():
                         self._search_consecutive_blocks += 1
-                        logger.warning("⚠ Mail.ru показал капчу. Пауза/ожидание...")
-                        break
+                        self._show_window()
+                        logger.warning("🛡️ Mail.ru / Яндекс запросил капчу! Окно браузера открыто — пройдите проверку (ожидание до 90с)...")
+                        solved = False
+                        for _ in range(90):
+                            self.page.wait_for_timeout(1000)
+                            still_cap = False
+                            for fr in self.page.frames:
+                                try:
+                                    fu = (fr.url or '').lower()
+                                    if 'showcaptcha' in fu or 'captcha' in fu:
+                                        still_cap = True
+                                        break
+                                except Exception:
+                                    pass
+                            if not still_cap and 'captcha' not in (self.page.title() or '').lower():
+                                solved = True
+                                break
+                        self._hide_window()
+                        if not solved:
+                            logger.warning("⏱ Капча Mail.ru не пройдена за 90с.")
+                            break
+                        self.page.wait_for_timeout(1200)
                     self._search_consecutive_blocks = 0
                     raw_m = []
                     for fr in self.page.frames:
@@ -1493,7 +1527,7 @@ class BrowserOzonSearcher:
                 except Exception as e:
                     logger.debug(f"Yahoo search error for query '{q}': {e}")
 
-        if candidates or (not ddg_blocked and not yahoo_blocked):
+        if candidates:
             self.cache.set_search(cache_key, candidates)
 
         return candidates
@@ -2333,6 +2367,7 @@ class ExcelProcessorOzon:
                 if not dup_j:
                     scheduled += 1
 
+        empty_search_streak = 0
         try:
             self.log("🔎 Сканирование таблицы и сопоставление отелей (с параллельной предзагрузкой Островка x4)...")
             _schedule_prefetch(0)
@@ -2372,6 +2407,13 @@ class ExcelProcessorOzon:
                 o_addr = ostr_data.get('address', '')
 
                 self.log(f"[{processed_cnt+1}/{total_data_rows}] Строка {row_idx}: Островок: '{o_name}' ({o_city or o_addr})")
+
+                if processed_cnt > 0 and processed_cnt % 15 == 0:
+                    self.log("⏳ Короткая передышка 12с для защиты от лимитов поисковика...")
+                    for _ in range(12):
+                        if self.is_cancelled:
+                            break
+                        time.sleep(1.0)
 
                 # Повтор строки при паузе из-за блокировки Ozon
                 while not self.is_cancelled:
@@ -2453,6 +2495,19 @@ class ExcelProcessorOzon:
                                         best_reason = reason
                                         if score >= 0.85:
                                             break
+                        if not candidates and not best_match:
+                            empty_search_streak += 1
+                            if empty_search_streak >= 3:
+                                empty_search_streak = 0
+                                self.log("⏳ 3 строки подряд без выдачи поисковика — пауза 35с и повтор строки...")
+                                for _ in range(35):
+                                    if self.is_cancelled:
+                                        break
+                                    time.sleep(1.0)
+                                if not self.is_cancelled:
+                                    continue
+                        else:
+                            empty_search_streak = 0
                         break
                     except OzonBlockedError as block_err:
                         self._save_workbook_atomic(wb, output_filepath)
